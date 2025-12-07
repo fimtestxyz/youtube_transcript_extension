@@ -1,0 +1,381 @@
+const badgeId = 'yttx-badge'
+let lastVideoId = null
+let lastTimedtextUrl = null
+let initialized = false
+let shortcutConfig = {
+    meta: true,
+    ctrl: false,
+    alt: false,
+    shift: false,
+    code: 'KeyI'
+}
+let transcriptData = null
+let panelEl = null
+let listEl = null
+let searchEl = null
+let syncTimer = null
+
+function createBadge() {
+    if (document.getElementById(badgeId)) return
+    const el = document.createElement('div')
+    el.id = badgeId
+    el.textContent = 'Transcript captured'
+    el.style.position = 'fixed'
+    el.style.top = '12px'
+    el.style.right = '12px'
+    el.style.padding = '6px 10px'
+    el.style.background = '#16a34a'
+    el.style.color = '#fff'
+    el.style.fontSize = '12px'
+    el.style.lineHeight = '1'
+    el.style.borderRadius = '12px'
+    el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.2)'
+    el.style.zIndex = '2147483647'
+    el.style.display = 'none'
+    el.style.userSelect = 'none'
+    document.documentElement.appendChild(el)
+}
+
+function showBadge() {
+    const el = document.getElementById(badgeId)
+    if (!el) return
+    el.style.display = 'block'
+}
+
+function hideBadge() {
+    const el = document.getElementById(badgeId)
+    if (!el) return
+    el.style.display = 'none'
+}
+
+function createPanel() {
+    if (panelEl) return
+    const wrap = document.createElement('div')
+    wrap.style.position = 'fixed'
+    wrap.style.top = '60px'
+    wrap.style.right = '12px'
+    wrap.style.width = '360px'
+    wrap.style.maxHeight = '60vh'
+    wrap.style.background = '#0f0f0f'
+    wrap.style.color = '#fff'
+    wrap.style.borderRadius = '8px'
+    wrap.style.boxShadow = '0 6px 24px rgba(0,0,0,0.35)'
+    wrap.style.zIndex = '2147483647'
+    wrap.style.display = 'none'
+
+    const header = document.createElement('div')
+    header.style.display = 'flex'
+    header.style.alignItems = 'center'
+    header.style.justifyContent = 'space-between'
+    header.style.padding = '8px'
+    const title = document.createElement('div')
+    title.textContent = 'Transcript'
+    title.style.fontWeight = '600'
+    title.style.fontSize = '13px'
+    header.appendChild(title)
+    const closeBtn = document.createElement('button')
+    closeBtn.textContent = '×'
+    closeBtn.style.cursor = 'pointer'
+    closeBtn.style.background = 'transparent'
+    closeBtn.style.border = 'none'
+    closeBtn.style.color = '#fff'
+    closeBtn.style.fontSize = '16px'
+    closeBtn.style.lineHeight = '1'
+    closeBtn.addEventListener('click', () => hidePanel())
+    header.appendChild(closeBtn)
+
+    const search = document.createElement('input')
+    search.type = 'text'
+    search.placeholder = 'Search'
+    search.style.margin = '0 8px 8px'
+    search.style.width = 'calc(100% - 16px)'
+    search.style.padding = '6px 8px'
+    search.style.borderRadius = '6px'
+    search.style.border = '1px solid #333'
+
+    const list = document.createElement('div')
+    list.style.overflow = 'auto'
+    list.style.maxHeight = '48vh'
+    list.style.padding = '4px 8px 8px'
+    list.style.fontSize = '13px'
+    list.style.lineHeight = '1.4'
+
+    wrap.appendChild(header)
+    wrap.appendChild(search)
+    wrap.appendChild(list)
+    document.documentElement.appendChild(wrap)
+    panelEl = wrap
+    listEl = list
+    searchEl = search
+    searchEl.addEventListener('input', renderList)
+}
+
+function showPanel() {
+    createPanel()
+    if (panelEl) panelEl.style.display = 'block'
+    startSync()
+}
+
+function hidePanel() {
+    if (panelEl) panelEl.style.display = 'none'
+    stopSync()
+}
+
+function msToTs(ms) {
+    const s = Math.floor(ms / 1000)
+    const m = Math.floor(s / 60)
+    const r = s % 60
+    const mm = String(m)
+    const rr = r < 10 ? '0' + r : String(r)
+    return mm + ':' + rr
+}
+
+function parseJson3(text) {
+    try {
+        const obj = JSON.parse(text)
+        const ev = obj.events || []
+        const out = []
+        for (let i = 0; i < ev.length; i++) {
+            const e = ev[i]
+            const segs = e.segs || []
+            let t = ''
+            for (let j = 0; j < segs.length; j++) {
+                const s = segs[j]
+                if (s && s.utf8) t += s.utf8
+            }
+            t = String(t || '').trim()
+            if (!t) continue
+            const start = e.tStartMs || 0
+            const dur = e.dDurationMs || 0
+            out.push({
+                start,
+                end: start + dur,
+                text: t
+            })
+        }
+        return out
+    } catch (_) {
+        return []
+    }
+}
+
+function renderList() {
+    if (!listEl) return
+    const q = (searchEl && searchEl.value || '').trim().toLowerCase()
+    listEl.innerHTML = ''
+    const items = transcriptData || []
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        const txt = it.text
+        if (q && txt.toLowerCase().indexOf(q) === -1) continue
+        const row = document.createElement('div')
+        row.style.display = 'flex'
+        row.style.gap = '8px'
+        row.style.padding = '4px 0'
+        const ts = document.createElement('div')
+        ts.textContent = msToTs(it.start)
+        ts.style.color = '#9aa0a6'
+        ts.style.minWidth = '52px'
+        const text = document.createElement('div')
+        text.textContent = txt
+        text.style.flex = '1'
+        row.appendChild(ts)
+        row.appendChild(text)
+        row.addEventListener('click', () => seekTo(it.start))
+        listEl.appendChild(row)
+    }
+}
+
+function seekTo(ms) {
+    const v = document.querySelector('video')
+    if (!v) return
+    v.currentTime = ms / 1000
+}
+
+function startSync() {
+    stopSync()
+    syncTimer = setInterval(() => {
+        const v = document.querySelector('video')
+        if (!v || !listEl) return
+        const t = v.currentTime * 1000
+        const rows = listEl.children
+        if (!rows || !rows.length) return
+        let idx = -1
+        const items = transcriptData || []
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i]
+            if (t >= it.start && t < it.end) {
+                idx = i;
+                break
+            }
+        }
+        for (let i = 0; i < rows.length; i++) {
+            const r = rows[i]
+            r.style.background = ''
+        }
+        if (idx >= 0 && rows[idx]) {
+            rows[idx].style.background = '#1f2937'
+            rows[idx].scrollIntoView({
+                block: 'nearest'
+            })
+        }
+    }, 500)
+}
+
+function stopSync() {
+    if (syncTimer) {
+        clearInterval(syncTimer);
+        syncTimer = null
+    }
+}
+
+function injectPageScript() {
+    const src = chrome.runtime.getURL('src/inject/page.js')
+    const s = document.createElement('script')
+    s.src = src
+    s.async = false;
+    (document.head || document.documentElement).appendChild(s)
+    s.remove()
+}
+
+function getCurrentVideoIdFromUrl() {
+    try {
+        const u = new URL(window.location.href)
+        return u.searchParams.get('v')
+    } catch (_) {
+        return null
+    }
+}
+
+function onNavigateFinish() {
+    lastVideoId = getCurrentVideoIdFromUrl()
+    hideBadge()
+}
+
+function bindNavigation() {
+    window.addEventListener('yt-navigate-finish', onNavigateFinish)
+    const target = document.querySelector('ytd-watch-flexy') || document.body
+    const mo = new MutationObserver(() => {
+        const vid = getCurrentVideoIdFromUrl()
+        if (vid && vid !== lastVideoId) {
+            lastVideoId = vid
+            hideBadge()
+        }
+    })
+    mo.observe(target, {
+        attributes: true,
+        childList: true,
+        subtree: true
+    })
+}
+
+function bindMessaging() {
+    window.addEventListener('message', (evt) => {
+        const data = evt.data
+        if (!data || data.source !== 'yttx') return
+        if (data.type === 'YTTX_TIMEDTEXT_JSON') {
+            const vid = data.videoId || getCurrentVideoIdFromUrl()
+            if (!lastVideoId) lastVideoId = vid
+            if (data.url) lastTimedtextUrl = data.url
+            if (vid && vid === lastVideoId) {
+                showBadge()
+            } else if (vid && !lastVideoId) {
+                lastVideoId = vid
+                showBadge()
+            }
+        }
+        if (data.type === 'YTTX_TIMEDTEXT_JSON_DATA') {
+            const text = data.jsonText
+            if (typeof text === 'string' && text.length) {
+                transcriptData = parseJson3(text)
+                renderList()
+                showPanel()
+                const blob = new Blob([text], {
+                    type: 'application/json;charset=utf-8'
+                })
+                const a = document.createElement('a')
+                const url = URL.createObjectURL(blob)
+                const vid = data.videoId || lastVideoId || 'video'
+                a.href = url
+                a.download = `transcript-${vid}.json`
+                document.body.appendChild(a)
+                a.click()
+                a.remove()
+                URL.revokeObjectURL(url)
+            }
+        }
+    })
+}
+
+function matchesShortcut(evt) {
+    if (!!shortcutConfig.meta !== !!evt.metaKey) return false
+    if (!!shortcutConfig.ctrl !== !!evt.ctrlKey) return false
+    if (!!shortcutConfig.alt !== !!evt.altKey) return false
+    if (!!shortcutConfig.shift !== !!evt.shiftKey) return false
+    if (evt.code !== shortcutConfig.code) return false
+    return true
+}
+
+function bindShortcut() {
+    window.addEventListener('keydown', (evt) => {
+        const tag = (evt.target && evt.target.tagName) || ''
+        if (/(INPUT|TEXTAREA|SELECT)/.test(tag)) return
+        if (!matchesShortcut(evt)) return
+        if (!lastTimedtextUrl) return
+        window.postMessage({
+            source: 'yttx-cs',
+            type: 'YTTX_FETCH_TIMEDTEXT',
+            url: lastTimedtextUrl
+        }, '*')
+    })
+}
+
+function loadShortcut() {
+    try {
+        chrome.storage.sync.get({
+            shortcut: shortcutConfig
+        }, (items) => {
+            const s = items && items.shortcut ? items.shortcut : shortcutConfig
+            shortcutConfig = {
+                meta: !!s.meta,
+                ctrl: !!s.ctrl,
+                alt: !!s.alt,
+                shift: !!s.shift,
+                code: typeof s.code === 'string' && s.code ? s.code : 'KeyI'
+            }
+        })
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'sync') return
+            if (changes.shortcut) {
+                const s = changes.shortcut.newValue
+                if (s) {
+                    shortcutConfig = {
+                        meta: !!s.meta,
+                        ctrl: !!s.ctrl,
+                        alt: !!s.alt,
+                        shift: !!s.shift,
+                        code: typeof s.code === 'string' && s.code ? s.code : 'KeyI'
+                    }
+                }
+            }
+        })
+    } catch (_) {}
+}
+
+function init() {
+    if (initialized) return
+    initialized = true
+    createBadge()
+    injectPageScript()
+    bindNavigation()
+    bindMessaging()
+    bindShortcut()
+    loadShortcut()
+    lastVideoId = getCurrentVideoIdFromUrl()
+}
+
+if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    init()
+} else {
+    window.addEventListener('DOMContentLoaded', init)
+}
