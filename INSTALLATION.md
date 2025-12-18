@@ -20,8 +20,12 @@
 ## Verify
 - Open a YouTube watch page: `https://www.youtube.com/watch?v=bXKG_7q9p7c`
 - When the page issues a JSON `/api/timedtext?v=...` request, a badge appears: `Transcript captured`
-- Open the transcript panel and confirm lines render with timestamps; click a line to seek the player
-- Use the popup to set your shortcut (default `Cmd+I`) and press it to download `transcript-<videoId>.json`
+- Press `Cmd+I` to open the transcript panel with full transcript displayed
+- Use the search box to filter transcript lines; click "Copy filtered results" to copy to clipboard
+- Click any transcript line to seek the player to that timestamp
+- Press `Cmd+B` to download the joined transcript text as `<video_title_slug>.txt`
+- Use the popup to customize shortcuts (default: `Cmd+I` for panel, `Cmd+B` for text download)
+- Downloaded files are named after the video title (e.g., `how-to-make-coffee.json` or `how-to-make-coffee.txt`)
 - Navigate to another video; the badge resets and reappears upon detection
 
 ## Development

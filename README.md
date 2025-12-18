@@ -1,6 +1,6 @@
 # YouTube Transcript Extension (MV3)
 
-A Chrome Extension (Manifest V3) that detects YouTube caption requests to `/api/timedtext?v=...`, confirms a JSON transcript response (`Content-Type: application/json; charset=UTF-8`), shows a small on-page signal, renders a transcript panel on the YouTube page, and provides a popup to configure the keyboard shortcut for downloading the JSON transcript.
+A Chrome Extension (Manifest V3) that detects YouTube caption requests to `/api/timedtext?v=...`, confirms a JSON transcript response (`Content-Type: application/json; charset=UTF-8`), shows a small on-page signal, renders a transcript panel on the YouTube page with search and copy functionality, extracts video titles for naming downloads, and provides a popup to configure keyboard shortcuts for downloading JSON transcripts and joined text files.
 
 ## Why This Approach
 - YouTube watch pages are single-page apps and issue network requests dynamically.
@@ -30,7 +30,10 @@ A Chrome Extension (Manifest V3) that detects YouTube caption requests to `/api/
 
 ## Keyboard Shortcut Considerations
 - `Cmd+L` is reserved by Chrome for the address bar. It cannot be overridden reliably.
-- The extension uses a configurable shortcut detected in the content script (default `Cmd+I`). The popup updates the stored shortcut and changes apply immediately.
+- The extension uses configurable shortcuts detected in the content script:
+  - `Cmd+I` (default): Opens transcript panel, shows full transcript, allows search/filtering and copying results
+  - `Cmd+B` (default): Downloads joined transcript text as `<video_title_slug>.txt`
+- The popup updates stored shortcuts and changes apply immediately.
 
 ## Build Tool Choice
 - Vite with `@crxjs/vite-plugin` (recommended): Fast, friendly MV3 dev workflow.

@@ -9,7 +9,17 @@ let shortcutConfig = {
     shift: false,
     code: 'KeyI'
 }
+let downloadTextShortcut = {
+    meta: true,
+    ctrl: false,
+    alt: false,
+    shift: false,
+    code: 'KeyB'
+}
 let transcriptData = null
+let rawTranscriptJson = null
+let videoTitle = null
+let videoTitleSlug = null
 let panelEl = null
 let listEl = null
 let searchEl = null
@@ -159,11 +169,90 @@ function parseJson3(text) {
     }
 }
 
+function extractAndJoinUtf8(data) {
+    if (!data || !data.events || !Array.isArray(data.events)) {
+        console.error("Invalid data structure provided.");
+        return "";
+    }
+
+    const allUtf8Segments = [];
+
+    // Iterate over each event object in the events array
+    for (const event of data.events) {
+        // Ensure the event has a segs array and it is an array
+        if (event.segs && Array.isArray(event.segs)) {
+            // Iterate over each segment object in the segs array
+            for (const segment of event.segs) {
+                // Check if the segment has a non-empty 'utf8' string
+                if (typeof segment.utf8 === 'string' && segment.utf8.length > 0) {
+                    allUtf8Segments.push(segment.utf8);
+                }
+            }
+        }
+    }
+
+    // Join all the extracted segments into a single string, using a space as a separator
+    return allUtf8Segments.join(' ');
+}
+
+function joinTranscriptText() {
+    if (!transcriptData || !transcriptData.length) return ''
+    return transcriptData.map(item => item.text).join(' ')
+}
+
+function copyFilteredResults() {
+    if (!transcriptData || !searchEl) return
+    const q = searchEl.value.trim().toLowerCase()
+    const filtered = q ?
+        transcriptData.filter(item => item.text.toLowerCase().includes(q)) :
+        transcriptData
+    const textToCopy = filtered.map(item => item.text).join(' ')
+    if (textToCopy) {
+        navigator.clipboard.writeText(textToCopy).then(() => {
+            // Show brief feedback
+            const copyBtn = document.getElementById('yttx-copy-btn')
+            if (copyBtn) {
+                const originalText = copyBtn.textContent
+                copyBtn.textContent = 'Copied!'
+                setTimeout(() => {
+                    copyBtn.textContent = originalText
+                }, 1000)
+            }
+        }).catch(err => {
+            console.warn('Failed to copy text:', err)
+        })
+    }
+}
+
 function renderList() {
     if (!listEl) return
     const q = (searchEl && searchEl.value || '').trim().toLowerCase()
     listEl.innerHTML = ''
     const items = transcriptData || []
+
+    // Add copy button if there are filtered results
+    if (items.length > 0) {
+        const copyRow = document.createElement('div')
+        copyRow.style.display = 'flex'
+        copyRow.style.justifyContent = 'flex-end'
+        copyRow.style.padding = '4px 0 8px 0'
+
+        const copyBtn = document.createElement('button')
+        copyBtn.id = 'yttx-copy-btn'
+        copyBtn.textContent = 'Copy transcript text'
+        copyBtn.style.background = '#1a73e8'
+        copyBtn.style.color = '#fff'
+        copyBtn.style.border = 'none'
+        copyBtn.style.borderRadius = '4px'
+        copyBtn.style.padding = '4px 8px'
+        copyBtn.style.fontSize = '11px'
+        copyBtn.style.cursor = 'pointer'
+        copyBtn.addEventListener('click', copyFilteredResults)
+
+        copyRow.appendChild(copyBtn)
+        listEl.appendChild(copyRow)
+    }
+
     for (let i = 0; i < items.length; i++) {
         const it = items[i]
         const txt = it.text
@@ -247,8 +336,45 @@ function getCurrentVideoIdFromUrl() {
     }
 }
 
+function extractVideoTitle() {
+    try {
+        const titleElement = document.querySelector('h1 > yt-formatted-string[title]')
+        if (titleElement) {
+            return titleElement.getAttribute('title') || titleElement.textContent || titleElement.innerText || ''
+        }
+        // Fallback: try to get from meta tag
+        const metaTitle = document.querySelector('meta[name="title"]')
+        if (metaTitle) {
+            return metaTitle.getAttribute('content') || ''
+        }
+        // Fallback: try h1 title
+        const h1Title = document.querySelector('h1.title')
+        if (h1Title) {
+            return h1Title.textContent || h1Title.innerText || ''
+        }
+        // Last fallback: try page title
+        return document.title.replace(' - YouTube', '') || 'unknown'
+    } catch (_) {
+        return 'unknown'
+    }
+}
+
+function createSlug(text) {
+    return text
+        .toLowerCase()
+        .replace(/[^\w\s-]/g, '') // Remove special characters
+        .replace(/\s+/g, '-') // Replace spaces with hyphens
+        .replace(/--+/g, '-') // Replace multiple hyphens with single
+        .trim() // Remove leading/trailing whitespace
+}
+
 function onNavigateFinish() {
     lastVideoId = getCurrentVideoIdFromUrl()
+    videoTitle = extractVideoTitle()
+    // vidoeTitle might contains chinese characters, need to parse it correctly and make it a slug
+    videoTitle = decodeURIComponent(videoTitle)
+
+    videoTitleSlug = createSlug(videoTitle)
     hideBadge()
 }
 
@@ -287,6 +413,12 @@ function bindMessaging() {
         if (data.type === 'YTTX_TIMEDTEXT_JSON_DATA') {
             const text = data.jsonText
             if (typeof text === 'string' && text.length) {
+                try {
+                    rawTranscriptJson = JSON.parse(text)
+                } catch (e) {
+                    console.warn('Failed to parse transcript JSON:', e)
+                    rawTranscriptJson = null
+                }
                 transcriptData = parseJson3(text)
                 renderList()
                 showPanel()
@@ -295,9 +427,13 @@ function bindMessaging() {
                 })
                 const a = document.createElement('a')
                 const url = URL.createObjectURL(blob)
-                const vid = data.videoId || lastVideoId || 'video'
+                let filename = videoTitleSlug || data.videoId || lastVideoId || 'video'
+                // filename shall prepend with videoTitleSlug if it exists
+                if (videoTitle) {
+                    filename = `${videoTitle}-${filename}`
+                }
                 a.href = url
-                a.download = `transcript-${vid}.json`
+                a.download = `${filename}.json`
                 document.body.appendChild(a)
                 a.click()
                 a.remove()
@@ -316,17 +452,63 @@ function matchesShortcut(evt) {
     return true
 }
 
-function bindShortcut() {
-    window.addEventListener('keydown', (evt) => {
-        const tag = (evt.target && evt.target.tagName) || ''
-        if (/(INPUT|TEXTAREA|SELECT)/.test(tag)) return
-        if (!matchesShortcut(evt)) return
+function matchesDownloadTextShortcut(evt) {
+    if (!!downloadTextShortcut.meta !== !!evt.metaKey) return false
+    if (!!downloadTextShortcut.ctrl !== !!evt.ctrlKey) return false
+    if (!!downloadTextShortcut.alt !== !!evt.altKey) return false
+    if (!!downloadTextShortcut.shift !== !!evt.shiftKey) return false
+    if (evt.code !== downloadTextShortcut.code) return false
+    return true
+}
+
+function downloadTranscriptText() {
+    if (!rawTranscriptJson) {
         if (!lastTimedtextUrl) return
+        // If no transcript data, fetch it first
         window.postMessage({
             source: 'yttx-cs',
             type: 'YTTX_FETCH_TIMEDTEXT',
             url: lastTimedtextUrl
         }, '*')
+        return
+    }
+
+    const joinedText = extractAndJoinUtf8(rawTranscriptJson)
+    if (!joinedText) return
+
+    const blob = new Blob([joinedText], {
+        type: 'text/plain;charset=utf-8'
+    })
+    const a = document.createElement('a')
+    const url = URL.createObjectURL(blob)
+    const filename = videoTitleSlug || lastVideoId || 'video'
+    a.href = url
+    a.download = `${filename}.txt`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+}
+
+function bindShortcut() {
+    window.addEventListener('keydown', (evt) => {
+        const tag = (evt.target && evt.target.tagName) || ''
+        if (/(INPUT|TEXTAREA|SELECT)/.test(tag)) return
+
+        // Handle Cmd+I (show panel and download JSON)
+        if (matchesShortcut(evt)) {
+            if (!lastTimedtextUrl) return
+            window.postMessage({
+                source: 'yttx-cs',
+                type: 'YTTX_FETCH_TIMEDTEXT',
+                url: lastTimedtextUrl
+            }, '*')
+        }
+
+        // Handle Cmd+B (download joined text)
+        if (matchesDownloadTextShortcut(evt)) {
+            downloadTranscriptText()
+        }
     })
 }
 
@@ -372,6 +554,8 @@ function init() {
     bindShortcut()
     loadShortcut()
     lastVideoId = getCurrentVideoIdFromUrl()
+    videoTitle = extractVideoTitle()
+    videoTitleSlug = createSlug(videoTitle)
 }
 
 if (document.readyState === 'complete' || document.readyState === 'interactive') {
